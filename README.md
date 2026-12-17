@@ -117,7 +117,7 @@ Use `config.layers` to list the available layer names in dependency order.
 ### Saving only real overrides
 
 `save()` compares the current values with what the layer's dependencies
-already provide and writes only the differences. If you set a value back to
+(or your defaults) already provide and writes only the differences. If you set a value back to
 what is inherited, it disappears from the file.
 
 ```python

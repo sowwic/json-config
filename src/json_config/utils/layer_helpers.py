@@ -4,6 +4,8 @@ import typing
 from collections.abc import Sequence
 from graphlib import TopologicalSorter
 
+from ..core.config_values import ConfigValues
+
 if typing.TYPE_CHECKING:
     from ..api import ConfigLayer
 
@@ -63,6 +65,36 @@ def deep_diff_dicts(current: dict, baseline: dict) -> dict:
         elif base_value is UNSET_DICT_VALUE or base_value != value:
             result[key] = value
     return result
+
+
+def drop_unchanged_defaults(
+    values: ConfigValues, diff: dict, baseline: dict, defaults: dict
+) -> None:
+    """Remove from *diff*, in place, defaults that no lower layer provides.
+
+    Only nested `ConfigValues` categories are descended into. A plain dict
+    field is compared as a whole, because a partial dict would replace the
+    default instead of being merged with it.
+
+    Args:
+        values (ConfigValues): The values *diff* was built from.
+        diff (dict): The overrides to prune.
+        baseline (dict): The values provided by the layer's dependencies.
+        defaults (dict): The serialized default values.
+    """
+    for name, field in type(values).model_fields.items():
+        key = values._field_key(name, field)
+        if key not in diff:
+            continue
+        value = getattr(values, name)
+        if isinstance(value, ConfigValues):
+            drop_unchanged_defaults(
+                value, diff[key], baseline.get(key, {}), defaults.get(key, {})
+            )
+            if not diff[key]:
+                del diff[key]
+        elif key not in baseline and key in defaults and diff[key] == defaults[key]:
+            del diff[key]
 
 
 def get_nested(

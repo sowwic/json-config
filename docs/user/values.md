@@ -96,6 +96,9 @@ up in the JSON files. `replace(data)` returns a **new** instance updated from su
 dict; keys missing from `data` keep their current value and nested categories are
 updated recursively. `LayeredConfig` uses these two for `save()` and `resolve()`.
 
+`replace()` validates the result, so a JSON file with a value of the wrong type makes
+`resolve()` raise `pydantic.ValidationError`.
+
 ## Migrating or cleaning data with hooks
 
 Four hooks run around `to_dict` and `replace`. Each runs for every nested category

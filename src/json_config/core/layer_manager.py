@@ -157,19 +157,21 @@ class ConfigLayerManager(metaclass=_ManagerMeta):
     def seed_root_layers(self, defaults: dict[str, Any]) -> None:
         """Seed root layers with defaults and persist if file is absent.
 
+        Layers whose file already exists are left as they are.
+
         Args:
             defaults (dict[str, Any]): Dictionary of field names to default values
                 to seed into root layers.
         """
         for name in self.sorted_names():
             layer = self[name]
-            if layer.depends_on:
+            if layer.depends_on or (layer.file_path and layer.file_path.is_file()):
                 continue
 
             missing = {k: v for k, v in defaults.items() if k not in layer._data}
             if missing:
                 layer.set(**missing)
-            if layer.file_path and not layer.file_path.is_file():
+            if layer.file_path:
                 layer.save()
                 LOGGER.info(f"Initialized default config: '{layer.file_path}'")
 
