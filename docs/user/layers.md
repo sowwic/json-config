@@ -61,7 +61,9 @@ scope, or one that you re-point and re-resolve.
 ## Loading layers from a directory tree
 
 `register_from_paths_tree` builds a chain of layers from a nested dict. Each key is a
-JSON file path, the layer name is the file stem, and nesting defines `depends_on`:
+JSON file path, the layer name is the file stem, and nesting defines `depends_on`.
+Pass `names={path: name}` to name layers yourself, for example when two files share a
+stem:
 
 ```python
 manager.register_from_paths_tree(

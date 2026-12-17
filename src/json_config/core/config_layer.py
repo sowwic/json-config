@@ -83,7 +83,12 @@ class ConfigLayer:
         return copy.deepcopy(self._data)
 
     def load(self) -> None:
-        """Load values from *file_path* (if it exists)."""
+        """Load values from *file_path* (if it exists).
+
+        Raises:
+            json.JSONDecodeError: If the file is not valid JSON.
+            ValueError: If the file is not UTF-8 or not a JSON object.
+        """
         if self.file_path is None:
             return
 
@@ -92,13 +97,25 @@ class ConfigLayer:
                 f"[{self.name}] No file found at {self.file_path}, skipping load."
             )
             return
-        text = self.file_path.read_text(encoding="utf-8").strip()
+        try:
+            text = self.file_path.read_text(encoding="utf-8").strip()
+        except UnicodeDecodeError as error:
+            raise ValueError(
+                f"[{self.name}] {self.file_path} is not valid UTF-8: {error}"
+            ) from error
         if not text:
             LOGGER.warning(
                 f"[{self.name}] Empty file at {self.file_path}, skipping load."
             )
             return
-        raw = json.loads(text)
+        try:
+            raw = json.loads(text)
+        except json.JSONDecodeError as error:
+            raise json.JSONDecodeError(
+                f"[{self.name}] Invalid JSON in {self.file_path}: {error.msg}",
+                error.doc,
+                error.pos,
+            ) from error
 
         if not isinstance(raw, dict):
             raise ValueError(f"[{self.name}] Expected a JSON object in {self.file_path}")

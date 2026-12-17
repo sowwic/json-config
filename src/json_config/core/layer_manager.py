@@ -90,15 +90,19 @@ class ConfigLayerManager(metaclass=_ManagerMeta):
     def register_from_paths_tree(
         self,
         tree: dict,
+        names: dict[str, str] | None = None,
     ) -> None:
         """Build and register config layers from a nested directory path tree.
 
         The tree structure encodes parent-child dependencies directly.
         Each key is a directory path string; its value is either a nested
-        dict of children, or an empty dict / set leaf.
+        dict of children, or an empty dict / set leaf. A layer is named after
+        its file stem unless *names* gives it another name.
 
         Args:
             tree (dict): Nested mapping of directory path strings.
+            names (dict[str, str] | None): Layer names keyed by the path strings
+                used in *tree*, e.g. to tell apart files with the same stem.
 
         Example:
             ```python
@@ -128,7 +132,7 @@ class ConfigLayerManager(metaclass=_ManagerMeta):
             items = subtree if isinstance(subtree, dict) else {p: {} for p in subtree}
             for path_str, children in items.items():
                 path = pathlib.Path(path_str)
-                name = path.stem
+                name = (names or {}).get(path_str, path.stem)
                 depends_on = [parent_name] if parent_name else []
                 layer = ConfigLayer(
                     name=name,

@@ -56,15 +56,15 @@ Consequences worth remembering:
 
 ## Reverting
 
-`revert_value(path)` resolves a field name or dotted path to a key tuple (top-level
-names go through `_field_key`, dotted paths are used as given), then:
+`_resolve_path` turns a field name or dotted path (attribute names or aliases) into
+layer data keys, and raises `ValueError` for a path `VALUES_CLASS` doesn't have.
+`revert_value(path)` then:
 
 1. `layer.unset_path(path)` removes the key from the layer's data. `pop_nested` also
    removes parents that become empty.
-2. The inherited value comes from `get_nested(baseline, path)`, falling back to
-   `get_nested(get_defaults(), path)` when no dependency has it.
-3. The in-memory `values` is updated with `replace(nest_value(path, value))`, so only
-   that leaf changes.
+2. The inherited value is read from `VALUES_CLASS().replace(baseline).to_dict()`, the
+   same way `resolve()` builds values.
+3. The in-memory `values` is updated with `replace(nest_value(path, value))`. For a
+   key of a dict field, the whole field is replaced with only that key changed.
 
-If neither the baseline nor the defaults have the path (a field without a default),
-`values` is left as it is.
+`source_of` and `is_overridden` use the same path resolution and only read layer data.
