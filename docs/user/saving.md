@@ -56,9 +56,23 @@ config.revert_value("window.width")   # only this leaf, siblings are kept
 config.save()
 ```
 
-Without a dot the name is the attribute name of a top-level field and reverts the
-whole field, including every override inside a category. An unknown name raises
-`ValueError`. In a dotted path use the keys as they appear in the JSON, i.e. aliases.
+Paths use attribute names or aliases. Reverting a category discards every override
+inside it, while a nested path (including a key of a `dict` field) keeps its siblings.
+An unknown path raises `ValueError`.
+
+`revert_all()` discards every override on the current layer. Unsaved edits go too.
+
+## Inspecting layers
+
+```python
+config.source_of("theme")           # "user", or None if it is the default
+config.is_overridden("window")      # True if the current layer sets any of it
+```
+
+`source_of()` looks at the current layer and the layers beneath it. `is_overridden()`
+looks only at the current layer. Both read the layers' data, so call `resolve()`
+first; unsaved edits to `config.values` are not reflected. A key that a
+`pre_deserialize` hook renames is not tracked to its old name.
 
 ## Resetting
 

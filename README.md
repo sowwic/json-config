@@ -146,6 +146,9 @@ config.revert_value("window.width")   # only this leaf, siblings are kept
 config.save()
 ```
 
+`revert_all()` drops every override on the layer. `source_of(path)` tells you which
+layer a value comes from, and `is_overridden(path)` whether the current one sets it.
+
 ### Nested categories
 
 Group related settings with nested `ConfigValues` classes. A nested field
