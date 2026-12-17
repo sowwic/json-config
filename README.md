@@ -117,7 +117,7 @@ Use `config.layers` to list the available layer names in dependency order.
 ### Saving only real overrides
 
 `save()` compares the current values with what the layer's dependencies
-already provide and writes only the differences. If you set a value back to
+(or your defaults) already provide and writes only the differences. If you set a value back to
 what is inherited, it disappears from the file.
 
 ```python
@@ -145,6 +145,9 @@ config.revert_value("theme")
 config.revert_value("window.width")   # only this leaf, siblings are kept
 config.save()
 ```
+
+`revert_all()` drops every override on the layer. `source_of(path)` tells you which
+layer a value comes from, and `is_overridden(path)` whether the current one sets it.
 
 ### Nested categories
 
