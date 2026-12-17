@@ -1,6 +1,8 @@
 import logging
 import typing
 
+from pydantic_core import to_jsonable_python
+
 from ..utils import layer_helpers
 from .config_values import ConfigValues
 from .layer_manager import ConfigLayerManager, get_layer_manager
@@ -94,12 +96,22 @@ class LayeredConfig[ValuesTypeVar]:
 
     @property
     def current_layer(self) -> str | None:
-        """Return the current layer filter.
+        """Return the layer this config reads up to and writes to.
 
         Returns:
-            str: The current layer filter, or the first layer if not set.
+            str: The current layer filter, or the first root layer if not set.
+
+        Raises:
+            ValueError: If the layer filter is not a registered layer.
         """
-        return self._layer_filter if self.is_valid_filter else self.root_layers[0]
+        if self._layer_filter is None:
+            return self.root_layers[0]
+        if not self.is_valid_filter:
+            raise ValueError(
+                f"Invalid layer filter: {self._layer_filter}, "
+                f"valid options are: {self.layers}"
+            )
+        return self._layer_filter
 
     @property
     def layers(self) -> list[str]:
@@ -136,22 +148,14 @@ class LayeredConfig[ValuesTypeVar]:
     def resolve(self) -> dict[str, typing.Any]:
         """Resolve the current values from the config manager.
 
+        Values are rebuilt from the defaults, so unsaved edits are discarded.
+
         Returns:
             dict[str, typing.Any]: The resolved values.
         """
         self.layer_manager.load_all()
-        sorted_layer_names = self.layer_manager.sorted_names()
-        layer_name = sorted_layer_names[0]
-        if self.layer_filter in self.layers:
-            layer_name = self.layer_filter
-        elif self.layer_filter is not None:
-            raise ValueError(
-                f"Invalid layer filter: {self.layer_filter}, "
-                f"valid options are: {self.layers}"
-            )
-
-        resolved_dict = self.layer_manager.resolve(up_to=layer_name)
-        self._values = self.values.replace(resolved_dict)
+        resolved_dict = self.layer_manager.resolve(up_to=self.current_layer)
+        self._values = self.VALUES_CLASS().replace(resolved_dict)
 
         return resolved_dict
 
@@ -187,8 +191,11 @@ class LayeredConfig[ValuesTypeVar]:
 
         layer = self.layer_manager[layer_name]
         baseline = self.layer_manager.resolve_many(*layer.depends_on)
-        current_dict = self._values.to_dict()
-        diff = layer_helpers.deep_diff_dicts(current_dict, baseline)
+        current_dict = to_jsonable_python(self._values.to_dict())
+        diff = layer_helpers.deep_diff_dicts(current_dict, to_jsonable_python(baseline))
+        if layer.depends_on:
+            defaults = to_jsonable_python(self.VALUES_CLASS().to_dict())
+            layer_helpers.drop_unchanged_defaults(self._values, diff, baseline, defaults)
         layer.replace_data(diff)
 
     def revert_value(self, field_path: str) -> None:

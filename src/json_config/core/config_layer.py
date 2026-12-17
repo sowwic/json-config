@@ -1,9 +1,14 @@
+import copy
 import dataclasses
 import json
 import logging
+import os
 import pathlib
+import shutil
 from collections.abc import Sequence
 from typing import Any
+
+from pydantic_core import to_jsonable_python
 
 from ..utils import layer_helpers
 
@@ -71,11 +76,11 @@ class ConfigLayer:
         Args:
             data: The new raw field-value mapping for this layer.
         """
-        self._data = dict(data)
+        self._data = copy.deepcopy(data)
 
     def get_data(self) -> dict[str, Any]:
-        """Return a shallow copy of this layer's raw data."""
-        return dict(self._data)
+        """Return a deep copy of this layer's raw data."""
+        return copy.deepcopy(self._data)
 
     def load(self) -> None:
         """Load values from *file_path* (if it exists)."""
@@ -87,13 +92,13 @@ class ConfigLayer:
                 f"[{self.name}] No file found at {self.file_path}, skipping load."
             )
             return
-        text = self.file_path.read_text().strip()
+        text = self.file_path.read_text(encoding="utf-8").strip()
         if not text:
             LOGGER.warning(
                 f"[{self.name}] Empty file at {self.file_path}, skipping load."
             )
             return
-        raw = json.loads(self.file_path.read_text())
+        raw = json.loads(text)
 
         if not isinstance(raw, dict):
             raise ValueError(f"[{self.name}] Expected a JSON object in {self.file_path}")
@@ -101,7 +106,15 @@ class ConfigLayer:
         LOGGER.info(f"[{self.name}] Loaded from {self.file_path}")
 
     def save(self) -> None:
-        """Persist this layer's own values to *file_path*."""
+        """Persist this layer's own values to *file_path*.
+
+        The file is replaced atomically, so a failed save leaves the previous
+        content in place.
+
+        Raises:
+            RuntimeError: If the layer has no *file_path*.
+            ValueError: If a value cannot be represented in JSON.
+        """
         if self.file_path is None:
             raise RuntimeError(f"Layer '{self.name}' has no file_path set.")
 
@@ -110,7 +123,16 @@ class ConfigLayer:
             LOGGER.debug(f"[{self.name}] No data to save, skipping.")
             return
 
-        self.file_path.parent.mkdir(parents=True, exist_ok=True)
-        with self.file_path.open("w") as fh:
-            json.dump(self._data, fh, indent=4)
+        text = json.dumps(to_jsonable_python(self._data), indent=4)
+        # Resolve so that a symlinked file is updated rather than replaced.
+        target = self.file_path.resolve()
+        target.parent.mkdir(parents=True, exist_ok=True)
+        temp_path = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+        try:
+            temp_path.write_text(text, encoding="utf-8")
+            if target.is_file():
+                shutil.copymode(target, temp_path)
+            os.replace(temp_path, target)
+        finally:
+            temp_path.unlink(missing_ok=True)
         LOGGER.info(f"[{self.name}] Saved to {self.file_path}")

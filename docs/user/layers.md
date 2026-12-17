@@ -51,8 +51,8 @@ config.values.theme       # "light"  (the user layer is ignored)
 config.layer_filter = None  # back to the root layer
 ```
 
-An unknown `layer_filter` makes `resolve()` raise `ValueError` listing the valid
-names. `config.layers` lists the layer names in dependency order, and
+An unknown `layer_filter` makes `resolve()`, `save()` and `revert_value()` raise
+`ValueError` listing the valid names. `config.layers` lists the layer names in dependency order, and
 `config.root_layers` the roots.
 
 This is what a settings dialog with a "scope" selector needs: one `AppConfig` per
