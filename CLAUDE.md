@@ -29,7 +29,7 @@ Four collaborating classes in `src/json_config/core/`:
 
 Key behavior: `save()` writes only values that differ from what the layer's dependencies already provide (diff computed with helpers in `utils/layer_helpers.py`); on first save, missing root-layer files are created and seeded with defaults from the `ConfigValues` class.
 
-`src/json_config/version.py` has PyInstaller-aware base-dir logic; the package version lives in `pyproject.toml`/`VERSION` and `CHANGELOG.rst`, which should be updated together on release.
+`src/json_config/version.py` reads `__version__` from the installed package metadata; the package version lives in `pyproject.toml`/`VERSION` and `CHANGELOG.rst`, which should be updated together on release.
 
 Tests mirror `src/` under `tests/core/`, with JSON fixtures in `tests/fixtures/`.
 
