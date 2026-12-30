@@ -1,5 +1,20 @@
 json-config
 ===========
+v1.0.8
+------
+* Fix edits to lists inherited from lower layers not being saved (#46)
+* Validate values loaded from layers, invalid values now raise `pydantic.ValidationError` (#46)
+* Raise `ValueError` for an unknown `layer_filter` in `save()` and `revert_value()` instead of using the root layer (#46)
+* Fix `resolve()` keeping values from a previously resolved higher layer (#46)
+* Fix unchanged defaults being written to override layers, and seed only root layers that have no file (#46)
+* Support saving `Path` and other non-JSON types, write layer files atomically (#46)
+* Include `None` defaults in `ConfigValues.get_defaults()` (#46)
+* Add `py.typed` marker and read `__version__` from package metadata, exported from `json_config` and `json_config.api` (#46)
+* Add `LayeredConfig.source_of`, `is_overridden` and `revert_all` (#46)
+* Fix `revert_value()` for categories and dict keys, accept attribute names or aliases and raise `ValueError` for unknown paths (#46)
+* Add `names` argument to `register_from_paths_tree` (#46)
+* Name the layer and file in errors for malformed layer files (#46)
+
 v1.0.7
 ------
 * Add pypi make targets, python pin file and docs (#10)

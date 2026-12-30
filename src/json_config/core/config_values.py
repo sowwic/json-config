@@ -125,12 +125,9 @@ class ConfigValues(BaseModel):
         """
         defaults = {}
         for name, field in cls.model_fields.items():
-            if field.default_factory is not None:
-                value = field.default_factory()
-            elif field.default is not None:
-                value = field.default
-            else:
+            if field.is_required():
                 continue
+            value = field.get_default(call_default_factory=True, validated_data={})
 
             if isinstance(value, ConfigValues):
                 value = value.get_defaults()
@@ -237,6 +234,10 @@ class ConfigValues(BaseModel):
 
         Returns:
             ConfigValues: a new instance with updated values
+
+        Raises:
+            pydantic.ValidationError: If a value in *data* is not valid for
+                its field.
         """
         data = self.pre_deserialize(data)
         updates: dict[str, typing.Any] = {}
@@ -251,4 +252,23 @@ class ConfigValues(BaseModel):
                 value = current.replace(value)
             updates[name] = value
 
+        if updates:
+            updates = self._validate_updates(updates)
         return self.model_copy(update=updates).post_deserialize()
+
+    def _validate_updates(self, updates: dict[str, typing.Any]) -> dict[str, typing.Any]:
+        """Validate *updates* together with the current values.
+
+        All fields are validated at once, so validators that compare fields
+        never see a half-applied update.
+
+        Args:
+            updates: New values keyed by attribute name.
+
+        Returns:
+            dict[str, Any]: The validated (possibly coerced) field values.
+        """
+        names = type(self).model_fields
+        data = {name: getattr(self, name) for name in names} | updates
+        validated = type(self).model_validate(data, by_alias=False, by_name=True)
+        return {name: getattr(validated, name) for name in names}

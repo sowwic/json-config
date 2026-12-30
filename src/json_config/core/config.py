@@ -1,5 +1,11 @@
+import copy
 import logging
+import types
 import typing
+from collections.abc import Mapping
+
+from pydantic import BaseModel
+from pydantic_core import to_jsonable_python
 
 from ..utils import layer_helpers
 from .config_values import ConfigValues
@@ -94,12 +100,22 @@ class LayeredConfig[ValuesTypeVar]:
 
     @property
     def current_layer(self) -> str | None:
-        """Return the current layer filter.
+        """Return the layer this config reads up to and writes to.
 
         Returns:
-            str: The current layer filter, or the first layer if not set.
+            str: The current layer filter, or the first root layer if not set.
+
+        Raises:
+            ValueError: If the layer filter is not a registered layer.
         """
-        return self._layer_filter if self.is_valid_filter else self.root_layers[0]
+        if self._layer_filter is None:
+            return self.root_layers[0]
+        if not self.is_valid_filter:
+            raise ValueError(
+                f"Invalid layer filter: {self._layer_filter}, "
+                f"valid options are: {self.layers}"
+            )
+        return self._layer_filter
 
     @property
     def layers(self) -> list[str]:
@@ -136,22 +152,14 @@ class LayeredConfig[ValuesTypeVar]:
     def resolve(self) -> dict[str, typing.Any]:
         """Resolve the current values from the config manager.
 
+        Values are rebuilt from the defaults, so unsaved edits are discarded.
+
         Returns:
             dict[str, typing.Any]: The resolved values.
         """
         self.layer_manager.load_all()
-        sorted_layer_names = self.layer_manager.sorted_names()
-        layer_name = sorted_layer_names[0]
-        if self.layer_filter in self.layers:
-            layer_name = self.layer_filter
-        elif self.layer_filter is not None:
-            raise ValueError(
-                f"Invalid layer filter: {self.layer_filter}, "
-                f"valid options are: {self.layers}"
-            )
-
-        resolved_dict = self.layer_manager.resolve(up_to=layer_name)
-        self._values = self.values.replace(resolved_dict)
+        resolved_dict = self.layer_manager.resolve(up_to=self.current_layer)
+        self._values = self.VALUES_CLASS().replace(resolved_dict)
 
         return resolved_dict
 
@@ -187,60 +195,164 @@ class LayeredConfig[ValuesTypeVar]:
 
         layer = self.layer_manager[layer_name]
         baseline = self.layer_manager.resolve_many(*layer.depends_on)
-        current_dict = self._values.to_dict()
-        diff = layer_helpers.deep_diff_dicts(current_dict, baseline)
+        current_dict = to_jsonable_python(self._values.to_dict())
+        diff = layer_helpers.deep_diff_dicts(current_dict, to_jsonable_python(baseline))
+        if layer.depends_on:
+            defaults = to_jsonable_python(self.VALUES_CLASS().to_dict())
+            layer_helpers.drop_unchanged_defaults(self._values, diff, baseline, defaults)
         layer.replace_data(diff)
 
-    def revert_value(self, field_path: str) -> None:
-        """Revert a field's value to what is inherited from the current
-        layer's dependencies, discarding any override for it on that layer.
+    def source_of(self, field_path: str) -> str | None:
+        """Return the layer that provides a value.
 
-        This immediately removes the field's own override from the current
-        layer's raw data, and updates `values` to reflect the value
-        that would be resolved without that layer's own contribution
-        (falling back to the field's default if no dependency provides a
-        value for it either). Call `save` afterwards to persist the
-        change to disk.
+        Only the current layer and the layers beneath it are considered. For a
+        category or dict, this is the highest layer that sets any part of it.
+        Unsaved edits to `values` are not reflected. Call `resolve` first so
+        that the layers are loaded.
 
         Args:
-            field_path: Either the attribute name of a top-level field
-                belonging to this config's ``VALUES_CLASS`` (reverts that
-                whole field -- for a nested/category field, this discards
-                *all* of its nested overrides), or a dot-separated path
-                string addressing a single, possibly nested, leaf field by
-                its category/attribute keys, e.g.
-                ``"category_a.field_one"``. A nested path only discards the
-                override for that one leaf field, leaving sibling overrides
-                within the same category untouched -- e.g.::
+            field_path: A field name or dot-separated path, using attribute
+                names or aliases, e.g. ``"window.width"``.
 
-                    config.revert_value("subcategory.option1")
+        Returns:
+            str | None: The layer name, or `None` if the value is a default.
 
         Raises:
-            ValueError: If *field_path* has no dot and does not name a
-                top-level field of this config's ``VALUES_CLASS``.
+            ValueError: If *field_path* or the layer filter is invalid.
         """
-        if "." in field_path:
-            path: tuple[str, ...] = tuple(field_path.split("."))
-        else:
-            field_name = field_path
-            if field_name not in self.VALUES_CLASS.get_fields_names():
-                raise ValueError(
-                    f"Field '{field_name}' is not a field of "
-                    f"{self.VALUES_CLASS.__name__}"
-                )
-            field_info = self.VALUES_CLASS.model_fields[field_name]
-            path = (self.VALUES_CLASS._field_key(field_name, field_info),)
+        path = self._resolve_path(field_path)[1]
+        names = self.layer_manager.sorted_names(up_to=self.current_layer)
+        for name in reversed(names):
+            data = self.layer_manager[name].get_data()
+            if layer_helpers.get_nested(data, path) is not (
+                layer_helpers.UNSET_DICT_VALUE
+            ):
+                return name
+        return None
 
+    def is_overridden(self, field_path: str) -> bool:
+        """Return whether the current layer itself sets a value.
+
+        Unsaved edits to `values` are not reflected. On a root layer every
+        value stored in the layer counts, including seeded defaults.
+
+        Args:
+            field_path: A field name or dot-separated path, using attribute
+                names or aliases.
+
+        Returns:
+            bool: True if the current layer's data contains the value.
+
+        Raises:
+            ValueError: If *field_path* or the layer filter is invalid.
+        """
+        path = self._resolve_path(field_path)[1]
+        data = self.layer_manager[self.current_layer].get_data()
+        value = layer_helpers.get_nested(data, path)
+        return value is not layer_helpers.UNSET_DICT_VALUE
+
+    def revert_value(self, field_path: str) -> None:
+        """Revert a value to what is inherited from the current layer's
+        dependencies, discarding any override for it on that layer.
+
+        This removes the override from the current layer's data and updates
+        `values` with what `resolve` would give without it (falling back to
+        the default if no dependency provides a value). Call `save` afterwards
+        to persist the change.
+
+        Args:
+            field_path: A field name or dot-separated path, using attribute
+                names or aliases. Reverting a category discards all of its
+                overrides; a nested path, including a key of a dict field,
+                leaves its siblings untouched, e.g.::
+
+                    config.revert_value("window.width")
+
+        Raises:
+            ValueError: If *field_path* or the layer filter is invalid.
+        """
+        field_count, path = self._resolve_path(field_path)
         layer = self.layer_manager[self.current_layer]
         layer.unset_path(path)
 
-        baseline = self.layer_manager.resolve_many(*layer.depends_on)
-        defaults = self.VALUES_CLASS.get_defaults()
-        value = layer_helpers.get_nested(baseline, path)
-        if value is layer_helpers.UNSET_DICT_VALUE:
-            value = layer_helpers.get_nested(defaults, path)
+        inherited = self._inherited_values(layer.depends_on)
+        value = layer_helpers.get_nested(inherited, path)
+        if len(path) > field_count:
+            # A dict key: replace the whole field, changing only that key.
+            path, keys = path[:field_count], path[field_count:]
+            current = layer_helpers.get_nested(self._values.to_dict(), path)
+            current = copy.deepcopy(to_jsonable_python(current))
+            if not isinstance(current, dict):
+                return
+            if value is layer_helpers.UNSET_DICT_VALUE:
+                layer_helpers.pop_nested(current, keys)
+            else:
+                current = layer_helpers.deep_merge_dicts(
+                    current, layer_helpers.nest_value(keys, value)
+                )
+            value = current
+
         if value is not layer_helpers.UNSET_DICT_VALUE:
             self._values = self._values.replace(layer_helpers.nest_value(path, value))
+
+    def revert_all(self) -> None:
+        """Discard every override on the current layer.
+
+        `values` is rebuilt from the layer's dependencies and the defaults, so
+        unsaved edits are discarded too. Call `save` afterwards to persist.
+
+        Raises:
+            ValueError: If the layer filter is invalid.
+        """
+        layer = self.layer_manager[self.current_layer]
+        layer.replace_data({})
+        baseline = self.layer_manager.resolve_many(*layer.depends_on)
+        self._values = self.VALUES_CLASS().replace(baseline)
+
+    def _inherited_values(self, depends_on: list[str]) -> dict[str, typing.Any]:
+        """Return the values provided by *depends_on* and the defaults."""
+        baseline = self.layer_manager.resolve_many(*depends_on)
+        return self.VALUES_CLASS().replace(baseline).to_dict()
+
+    def _resolve_path(self, field_path: str) -> tuple[int, tuple[str, ...]]:
+        """Translate *field_path* into the keys used in layer data.
+
+        Args:
+            field_path: A field name or dot-separated path, using attribute
+                names or aliases.
+
+        Returns:
+            tuple: The number of leading keys that are fields, and all keys.
+                Any keys after the fields address entries of a dict value.
+
+        Raises:
+            ValueError: If the path does not exist on ``VALUES_CLASS``.
+        """
+        parts = field_path.split(".")
+        values_class: type[ConfigValues] | None = self.VALUES_CLASS
+        keys: list[str] = []
+        annotation: typing.Any = None
+        for index, part in enumerate(parts):
+            if values_class is None:
+                if part and _is_mapping_like(annotation):
+                    return index, (*keys, *parts[index:])
+                break
+
+            for name, field in values_class.model_fields.items():
+                key = values_class._field_key(name, field)
+                if part in (name, key):
+                    keys.append(key)
+                    annotation = field.annotation
+                    values_class = _category_class(annotation)
+                    break
+            else:
+                break
+        else:
+            return len(keys), tuple(keys)
+
+        raise ValueError(
+            f"'{field_path}' is not a field of {self.VALUES_CLASS.__name__}"
+        )
 
     def reset(self):
         """Reset the current values to the defaults."""
@@ -252,3 +364,29 @@ class LayeredConfig[ValuesTypeVar]:
         current_layer = self.current_layer
         self.write_to_layer(current_layer)
         self.layer_manager.save(current_layer)
+
+
+def _union_members(annotation: typing.Any) -> tuple[typing.Any, ...]:
+    """Return the member types of a union, or *annotation* itself."""
+    if typing.get_origin(annotation) in (typing.Union, types.UnionType):
+        return typing.get_args(annotation)
+    return (annotation,)
+
+
+def _category_class(annotation: typing.Any) -> type[ConfigValues] | None:
+    """Return the `ConfigValues` subclass in *annotation*, if there is one."""
+    for member in _union_members(annotation):
+        if isinstance(member, type) and issubclass(member, ConfigValues):
+            return member
+    return None
+
+
+def _is_mapping_like(annotation: typing.Any) -> bool:
+    """Return whether values of *annotation* can be addressed by key."""
+    for member in _union_members(annotation):
+        origin = typing.get_origin(member) or member
+        if member is typing.Any:
+            return True
+        if isinstance(origin, type) and issubclass(origin, (Mapping, BaseModel)):
+            return True
+    return False
